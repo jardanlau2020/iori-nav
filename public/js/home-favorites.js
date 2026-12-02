@@ -69,7 +69,7 @@
       return;
     }
 
-    var chip = 'inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-secondary-100 text-primary-700 dark:bg-gray-700 dark:text-gray-200 hover:bg-gray-200 transition-colors';
+    var chip = 'inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-primary-50 border border-primary-200 text-gray-800 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-200';
     var items = list.map(function (it) {
       var href = safeUrl(it.url);
       var label = escapeText(it.name || it.url);
@@ -80,7 +80,7 @@
     host.innerHTML = ''
       + '<div class="flex items-center justify-between mb-3">'
       + '  <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">最近常用</h2>'
-      + '  <button type="button" id="homeRecentClear" class="text-xs text-gray-500 dark:text-gray-400 hover:text-primary-600">清空</button>'
+      + '  <button type="button" id="homeRecentClear" class="text-xs text-primary-600 dark:text-primary-300">清空</button>'
       + '</div>'
       + '<div class="flex flex-wrap gap-2">' + items + '</div>';
     host.classList.remove('hidden');
