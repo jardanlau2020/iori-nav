@@ -295,9 +295,46 @@ export async function onRequest(context) {
 
   // === 10. 生成卡片 HTML ===
   // 首页：只渲染顶层分类入口；分类页：渲染当前页站点
+  // 分类卡图标：取该分类（含子分类）内排序最前的若干个书签域名，由同源 /i/<host> 提供 favicon
+  const CATEGORY_ICON_LIMIT = 4;
+  const categoryIconHosts = new Map();
+  if (isCatalogIndexPage) {
+    const hostFromUrl = (rawUrl) => {
+      const safe = sanitizeUrl(rawUrl || '');
+      if (!safe) return '';
+      try {
+        return new URL(safe).host.toLowerCase();
+      } catch {
+        return '';
+      }
+    };
+    rootCategories.forEach(cat => {
+      const ids = new Set();
+      const stack = [cat.id];
+      let guard = 0;
+      while (stack.length > 0 && guard < 900) {
+        const id = stack.pop();
+        if (ids.has(id)) continue;
+        ids.add(id);
+        const node = categoryMap.get(id);
+        if (node && node.children) node.children.forEach(child => stack.push(child.id));
+        guard += 1;
+      }
+      const hosts = [];
+      for (const site of allSites) {
+        if (!ids.has(site.catelog_id)) continue;
+        const host = hostFromUrl(site.url);
+        if (!host || hosts.includes(host)) continue;
+        hosts.push(host);
+        if (hosts.length >= CATEGORY_ICON_LIMIT) break;
+      }
+      if (hosts.length > 0) categoryIconHosts.set(cat.id, hosts);
+    });
+  }
+
   let sitesGridMarkup;
   if (isCatalogIndexPage) {
-    sitesGridMarkup = renderCategoryCards(rootCategories, subtreeSiteCounts, { isCustomWallpaper });
+    sitesGridMarkup = renderCategoryCards(rootCategories, subtreeSiteCounts, { isCustomWallpaper, iconHosts: categoryIconHosts });
   } else {
     sitesGridMarkup = sites.length > 0
       ? renderSiteCards(sites, S)
