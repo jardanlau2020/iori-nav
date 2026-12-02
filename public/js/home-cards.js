@@ -247,6 +247,8 @@
 
     function renderSites(sites) {
       if (!sitesGrid) return;
+      // 首页分类入口模式：网格里是分类卡片，不能被站点渲染清空
+      if (window.IORI_PAGE_MODE === 'categories') return;
 
       // 网格列数可能随设备/布局切换而变化，每批渲染前失效一次
       invalidateAnimationColumnCount();

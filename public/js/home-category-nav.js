@@ -201,60 +201,12 @@
 
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 
-      e.preventDefault();
-      const href = link.getAttribute('href');
-      const catalogId = link.getAttribute('data-id');
-      const catalogName = link.textContent.trim();
-
+      // 分类切换一律走真实跳转（服务端渲染 + 分页）。
+      // 曾经这里有"只换网格不换页面"的 SPA 过滤，但分页后页面只带当前 60 条，
+      // 客户端过滤会把其它分类算成空列表 —— 所以保留导航状态同步，去掉拦截。
       Home.closeSidebarMenu?.();
-
-      const sitesGrid = document.getElementById('sitesGrid');
-      if (!sitesGrid) return;
-
-      sitesGrid.style.transition = 'opacity 0.15s ease-out';
-      sitesGrid.style.opacity = '0';
-
-      try {
-        if (!window.IORI_SITES || !cardController) {
-          window.location.href = href;
-          return;
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 50));
-
-        sitesGrid.style.transition = 'none';
-        sitesGrid.style.opacity = '1';
-
-        const filteredSites = cardController.getSitesForCatalog(catalogId);
-        cardController.setActiveCatalogId(catalogId);
-        cardController.renderSites(filteredSites);
-        Home.updateHeading?.(null, catalogId ? catalogName : null, filteredSites.length);
-        updateNavigationState(catalogId);
-
-        const config = window.IORI_LAYOUT_CONFIG || {};
-        if (config.rememberLastCategory) {
-          if (catalogId) {
-            localStorage.setItem('iori_last_category', catalogId);
-            setCookie('iori_last_category', catalogId, 365);
-          } else {
-            localStorage.setItem('iori_last_category', 'all');
-            setCookie('iori_last_category', 'all', 365);
-          }
-        }
-      } catch (err) {
-        console.error('Client-side navigation failed:', err);
-      }
     });
 
-    function setCookie(name, value, days) {
-      let expires = "";
-      if (days) {
-        const date = new Date();
-        date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
-        expires = "; expires=" + date.toUTCString();
-      }
-      document.cookie = name + "=" + (value || "") + expires + "; path=/; SameSite=Lax";
-    }
 
     function updateNavigationState(catalogId) {
       const allLinks = document.querySelectorAll('a.nav-btn, a.dropdown-item');
@@ -340,6 +292,8 @@
 
     function restoreLastCategory() {
       const config = window.IORI_LAYOUT_CONFIG || {};
+      // 首页分类入口模式没有"上次分类"可恢复，恢复会清空分类卡片
+      if (window.IORI_PAGE_MODE === 'categories') return;
       const urlParams = new URLSearchParams(window.location.search);
       const hasCatalogParam = urlParams.has('catalog');
 

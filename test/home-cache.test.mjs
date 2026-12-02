@@ -98,13 +98,13 @@ test('cold home cache backfills and hits while KV keeps returning a negative dir
   const env = createEnv(t);
   const first = await requestHome(env);
   assert.equal(first.status, 200);
-  assert.match(await first.text(), /旧书签/);
+  assert.match(await first.text(), /测试分类/);
   assert.ok(env.NAV_AUTH.store.has(getHomeCacheKey('public', '0')));
   assert.equal(env.NAV_AUTH.putCalls.some(call => call.key.startsWith('home_dirty_')), false);
 
   const second = await requestHome(env);
   assert.equal(second.headers.get('X-Cache'), 'HIT');
-  assert.match(await second.text(), /旧书签/);
+  assert.match(await second.text(), /测试分类/);
   assert.equal(env.NAV_DB.reads.filter(sql => sql.includes('FROM sites WHERE')).length, 1);
   assert.equal(env.NAV_AUTH.getCalls.includes('graph_cache_generation'), false, '版本必须从 D1 读取');
 });
@@ -112,14 +112,14 @@ test('cold home cache backfills and hits while KV keeps returning a negative dir
 test('D1 generation invalidates home HTML even when the new KV dirty marker is invisible', options, async t => {
   const env = createEnv(t);
   await requestHome(env);
-  env.NAV_DB.sqlite.exec("UPDATE sites SET name = '新书签'");
+  env.NAV_DB.sqlite.exec("UPDATE category SET catelog = '新分类'");
   await markHomeCacheDirty(env, 'public');
 
   const response = await requestHome(env);
   const html = await response.text();
   assert.notEqual(response.headers.get('X-Cache'), 'HIT');
-  assert.match(html, /新书签/);
-  assert.doesNotMatch(html, /旧书签/);
+  assert.match(html, /新分类/);
+  assert.doesNotMatch(html, /测试分类/);
   assert.equal((await requestHome(env)).headers.get('X-Cache'), 'HIT');
 });
 
@@ -170,7 +170,7 @@ test('backfill skips a generation changed during rendering and keeps the home TT
 test('home rendering bypasses cache when D1 cannot read the generation', options, async t => {
   const env = createEnv(t);
   await requestHome(env);
-  env.NAV_DB.sqlite.exec("UPDATE sites SET name = '新书签'");
+  env.NAV_DB.sqlite.exec("UPDATE category SET catelog = '新分类'");
   const originalPrepare = env.NAV_DB.prepare;
   env.NAV_DB.prepare = sql => {
     if (sql.includes('SELECT value FROM settings WHERE key = ?')) {
@@ -183,10 +183,10 @@ test('home rendering bypasses cache when D1 cannot read the generation', options
   try {
     const response = await requestHome(env);
     assert.notEqual(response.headers.get('X-Cache'), 'HIT');
-    assert.match(await response.text(), /新书签/);
+    assert.match(await response.text(), /新分类/);
     assert.equal(await writeHomeCacheIfUnchanged(env, 'public', '不应回填', '0'), false);
     assert.equal(await writeHomeCacheIfUnchanged(env, 'public', '不应回填', null), false);
-    assert.equal(env.NAV_AUTH.store.get(getHomeCacheKey('public', '0')).includes('旧书签'), true);
+    assert.equal(env.NAV_AUTH.store.get(getHomeCacheKey('public', '0')).includes('测试分类'), true);
   } finally {
     console.warn = originalWarn;
   }
@@ -230,7 +230,7 @@ for (const failure of ['read', 'rotation']) {
     for (const scope of ['public', 'private']) {
       env.NAV_AUTH.store.set(getHomeDirtyKey(scope), 'dirty');
     }
-    env.NAV_DB.sqlite.exec("UPDATE sites SET name = '恢复后的新书签'");
+    env.NAV_DB.sqlite.exec("UPDATE category SET catelog = '恢复后的新分类'");
 
     const originalPrepare = env.NAV_DB.prepare;
     env.NAV_DB.prepare = sql => {
@@ -266,8 +266,8 @@ for (const failure of ['read', 'rotation']) {
     const recovered = await requestHome(env);
     assert.notEqual(recovered.headers.get('X-Cache'), 'HIT');
     const html = await recovered.text();
-    assert.match(html, /恢复后的新书签/);
-    assert.doesNotMatch(html, /旧书签/);
+    assert.match(html, /恢复后的新分类/);
+    assert.doesNotMatch(html, /测试分类/);
     assert.equal((await requestHome(env)).headers.get('X-Cache'), 'HIT');
 
     assert.equal((await clearCache({

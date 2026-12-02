@@ -5,6 +5,7 @@ import { escapeHTML, sanitizeUrl, normalizeSortOrder, getStyleStr, sanitizeStyle
 import { getSettingsKeys, parseSettings } from './lib/settings-parser';
 import { renderHorizontalMenu, renderVerticalMenu } from './lib/menu-renderer';
 import { renderSiteCards, renderEmptyState } from './lib/card-renderer';
+import { renderCategoryCards, renderBreadcrumb, renderSubcategoryChips, renderPager } from './lib/catalog-renderer';
 import { buildCardHydrationState } from './lib/card-model';
 import { ensureSchemaReady } from './lib/schema-migration';
 import { resolveWallpaperUrl } from './lib/wallpaper-defaults';
@@ -196,30 +197,65 @@ export async function onRequest(context) {
     return options.allowName && categoryIdMap.has(value) ? categoryIdMap.get(value) : null;
   }
 
-  // === 6. 确定目标分类 ===
+  // === 6. 确定目标分类 / 视图模式 / 分页 ===
+  // 视图模式：
+  //   index  —— 首页无查询参数：只渲染顶层分类入口，不渲染任何站点卡片
+  //   all    —— ?catalog=all：全部站点，按页分页
+  //   catalog—— ?catalog=<id>：该分类（含全部下级）站点，按页分页
+  const PAGE_SIZE = 60;
   const requestedCatalogValue = (url.searchParams.get('catalog') || '').trim();
   let requestedCatalogId = resolveCatalogId(requestedCatalogValue);
+  const isCatalogIndexPage = requestedCatalogValue === '';
 
   // 共享首页缓存仅基于稳定的默认分类渲染，避免用户的 iori_last_category
   // 影响公共 KV HTML。记住上次分类的恢复逻辑仅在前端执行。
-  if (!requestedCatalogValue) {
-    const defaultCat = (S.home_default_category || '').trim();
-    requestedCatalogId = resolveCatalogId(defaultCat, { allowName: true });
-  }
+  // 注意：无 catalog 参数时首页固定走分类入口，不再套用 home_default_category。
 
-  let targetCategoryIds = [];
-  let currentCatalogName = '';
   const catalogExists = requestedCatalogId !== null;
+  let currentCatalogName = '';
+  let targetCategoryIds = [];
 
   if (catalogExists) {
     const requestedCategory = categoryMap.get(requestedCatalogId);
     currentCatalogName = requestedCategory.catelog;
-    targetCategoryIds.push(requestedCatalogId);
+    // 收集自身 + 全部下级分类
+    const stack = [requestedCatalogId];
+    let guard = 0;
+    while (stack.length > 0 && guard < 900) {
+      const id = stack.pop();
+      if (targetCategoryIds.includes(id)) continue;
+      targetCategoryIds.push(id);
+      const node = categoryMap.get(id);
+      if (node && node.children) {
+        node.children.forEach(child => stack.push(child.id));
+      }
+      guard += 1;
+    }
   }
 
-  const sites = targetCategoryIds.length > 0
+  const matchedSites = targetCategoryIds.length > 0
     ? allSites.filter(site => targetCategoryIds.includes(site.catelog_id))
     : allSites;
+
+  // 每个分类的站点数（含全部下级）：用于首页分类卡片与子分类 chips
+  const subtreeSiteCounts = new Map();
+  allSites.forEach(site => {
+    let node = categoryMap.get(site.catelog_id);
+    let guard = 0;
+    while (node && guard < 12) {
+      subtreeSiteCounts.set(node.id, (subtreeSiteCounts.get(node.id) || 0) + 1);
+      node = node.parent_id ? categoryMap.get(node.parent_id) : null;
+      guard += 1;
+    }
+  });
+
+  const totalPages = Math.max(1, Math.ceil(matchedSites.length / PAGE_SIZE));
+  const requestedPageRaw = parseInt(url.searchParams.get('page') || '1', 10);
+  const currentPage = Math.min(Math.max(Number.isFinite(requestedPageRaw) ? requestedPageRaw : 1, 1), totalPages);
+  const pageSites = isCatalogIndexPage
+    ? []
+    : matchedSites.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const sites = pageSites;
 
   // === 7. 壁纸处理 ===
   // 自定义壁纸优先；留空时使用当前桌面卡片风格的默认壁纸
@@ -232,20 +268,53 @@ export async function onRequest(context) {
   const { headerClass, containerClass, titleColorClass, subTextColorClass, searchInputClass, searchIconClass } = themeClasses;
 
   // === 9. 生成菜单 HTML ===
-  const allLinkActive = !catalogExists;
+  // 顶部横向导航与侧边栏只放顶层分类：子分类不再平铺进导航，
+  // 深层导航交给分类页的面包屑与子分类 chips。
+  const topLevelOnly = rootCategories.map(cat => ({ ...cat, children: [] }));
+  const activeRootCategory = catalogExists
+    ? (() => {
+      let node = categoryMap.get(requestedCatalogId);
+      let guard = 0;
+      while (node && node.parent_id && guard < 12) {
+        node = categoryMap.get(node.parent_id);
+        guard += 1;
+      }
+      return node ? node.catelog : '';
+    })()
+    : '';
+  const allLinkActive = isCatalogIndexPage;
   const allLinkClass = allLinkActive ? 'active' : 'inactive';
   const allLinkActiveMarker = allLinkActive ? 'nav-item-active' : '';
   const horizontalAllLink = `
     <div class="menu-item-wrapper relative inline-block text-left">
-      <a href="?catalog=all" class="nav-btn ${allLinkClass} ${allLinkActiveMarker}">全部</a>
+      <a href="/" class="nav-btn ${allLinkClass} ${allLinkActiveMarker}">全部</a>
     </div>`;
-  const horizontalCatalogMarkup = horizontalAllLink + renderHorizontalMenu(rootCategories, currentCatalogName);
-  const catalogLinkMarkup = renderVerticalMenu(rootCategories, currentCatalogName, isCustomWallpaper);
+  const horizontalCatalogMarkup = horizontalAllLink + renderHorizontalMenu(topLevelOnly, activeRootCategory);
+  const catalogLinkMarkup = renderVerticalMenu(topLevelOnly, activeRootCategory, isCustomWallpaper);
 
-  // === 10. 生成站点卡片 HTML ===
-  let sitesGridMarkup = sites.length > 0
-    ? renderSiteCards(sites, S)
-    : renderEmptyState(categories.length, S.home_hide_admin);
+  // === 10. 生成卡片 HTML ===
+  // 首页：只渲染顶层分类入口；分类页：渲染当前页站点
+  let sitesGridMarkup;
+  if (isCatalogIndexPage) {
+    sitesGridMarkup = renderCategoryCards(rootCategories, subtreeSiteCounts, { isCustomWallpaper });
+  } else {
+    sitesGridMarkup = sites.length > 0
+      ? renderSiteCards(sites, S)
+      : renderEmptyState(categories.length, S.home_hide_admin);
+  }
+
+  // 分类页的面包屑 / 子分类 / 分页（首页分类入口不需要面包屑，但给一个"查看全部"入口）
+  const breadcrumbHtml = catalogExists
+    ? renderBreadcrumb(categoryMap, requestedCatalogId) + renderSubcategoryChips(categoryMap.get(requestedCatalogId), subtreeSiteCounts)
+    : (isCatalogIndexPage
+      ? `<div class="flex flex-wrap items-center justify-between gap-2 text-sm mb-1">
+           <span class="text-gray-500 dark:text-gray-400">共 ${allSites.length} 个书签，按 ${rootCategories.length} 个顶层分类归档</span>
+           <a href="?catalog=all" class="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300">查看全部书签 →</a>
+         </div>`
+      : '');
+  const pagerHtml = (!isCatalogIndexPage && totalPages > 1)
+    ? renderPager(catalogExists ? requestedCatalogId : null, currentPage, totalPages)
+    : '';
 
   // === 11. 计算 Grid 列数 ===
   const getMobileGridClass = (cols) => {
@@ -268,7 +337,11 @@ export async function onRequest(context) {
   let gridClass = `grid ${getMobileGridClass(S.mobile_layout_grid_cols)} ${getDesktopGridClass(S.layout_grid_cols)} ${mobileCardStyleClass} ${desktopCardStyleClass} gap-3 sm:gap-6 justify-items-center`;
 
   // === 12. 计算文本和统计信息 ===
-  const headingPlainText = currentCatalogName ? `${currentCatalogName} · ${sites.length} 个书签` : `全部收藏 · ${sites.length} 个书签`;
+  const headingPlainText = isCatalogIndexPage
+    ? `全部分类 · ${rootCategories.length} 个分类 · ${allSites.length} 个书签`
+    : (currentCatalogName
+      ? `${currentCatalogName} · ${matchedSites.length} 个书签`
+      : `全部收藏 · ${matchedSites.length} 个书签`);
   const headingText = escapeHTML(headingPlainText);
   const headingDefaultAttr = escapeHTML(headingPlainText);
   const headingActiveAttr = catalogExists ? escapeHTML(currentCatalogName) : '';
@@ -509,7 +582,9 @@ export async function onRequest(context) {
   if (customCardCss) headInjections += `<style>${customCardCss}</style>`;
 
   // 全局站点卡片视图模型与布局配置：直接序列化后注入到 main.js 之前
-  const cardHydrationState = buildCardHydrationState(allSites, S);
+  // 只注入当前页渲染的站点（分类页最多 PAGE_SIZE 条，首页分类入口为空），
+  // 不再把 690 条全部塞进 HTML —— 这是首页 930 KB 的主因。
+  const cardHydrationState = buildCardHydrationState(sites, S);
   const safeSitesJson = JSON.stringify(cardHydrationState.cards).replace(/</g, '\\u003c');
   // 只注入设备维度的 configs；重复的 config 字段已移除。
   const safeCardConfigsJson = JSON.stringify(cardHydrationState.configs).replace(/</g, '\\u003c');
@@ -521,9 +596,11 @@ export async function onRequest(context) {
     cardStyle: S.layout_card_style,
     cardAnimation: S.layout_card_animation,
     enableFrostedGlass: S.layout_enable_frosted_glass,
-    rememberLastCategory: S.home_remember_last_category,
+    // 首页是分类入口，没有"上次分类"可恢复，关掉自动恢复避免清空分类卡片
+    rememberLastCategory: isCatalogIndexPage ? false : S.home_remember_last_category,
     // 当前 SSR 已渲染的分类（用于前端 Auto-restore 判断是否可跳过重绘）
     ssrCatalogId: catalogExists ? requestedCatalogId : 'all',
+    pageMode: isCatalogIndexPage ? 'categories' : 'sites',
   }).replace(/</g, '\\u003c');
 
   // --- 一次性替换 </head> ---
@@ -550,7 +627,7 @@ export async function onRequest(context) {
   } else {
     html = html.replace(
       mainJsMarker,
-      () => `<script>window.IORI_SITES=${safeSitesJson};window.IORI_CARD_CONFIGS=${safeCardConfigsJson};window.IORI_LAYOUT_CONFIG=${safeLayoutConfigJson};</script>\n  ${mainJsMarker}`
+      () => `<script>window.IORI_PAGE_MODE='${isCatalogIndexPage ? 'categories' : 'sites'}';window.IORI_SITES=${safeSitesJson};window.IORI_CARD_CONFIGS=${safeCardConfigsJson};window.IORI_LAYOUT_CONFIG=${safeLayoutConfigJson};</script>\n  ${mainJsMarker}`
     );
   }
 
@@ -584,6 +661,9 @@ export async function onRequest(context) {
     'HITOKOTO_CONTENT': hitokotoContent,
     'HITOKOTO_STYLE': hitokotoStyle,
     'SITES_GRID': sitesGridMarkup,
+    'CATALOG_BREADCRUMB': breadcrumbHtml,
+    'CATALOG_PAGER': pagerHtml,
+    'PAGE_MODE': isCatalogIndexPage ? 'categories' : 'sites',
     'CURRENT_YEAR': String(new Date().getFullYear()),
     'SIDEBAR_CLASS': sidebarClass,
     'MAIN_CLASS': mainClass,

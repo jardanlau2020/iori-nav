@@ -19,8 +19,17 @@
     }
 
     // 预缓存卡片搜索数据：从 IORI_SITES 按 data-id 查表，避免把数据再塞进 card 的 data-* 属性
+    // 首页分类入口模式下没有站点卡片，改为按分类名过滤分类卡片
     function getSearchCardCache() {
       if (searchCardCache) return searchCardCache;
+      if (window.IORI_PAGE_MODE === 'categories') {
+        const catCards = document.querySelectorAll('.category-card');
+        searchCardCache = Array.from(catCards).map(card => ({
+          el: card,
+          text: decodeHtmlEntities(card.textContent || '').toLowerCase(),
+        }));
+        return searchCardCache;
+      }
       const cards = sitesGrid?.querySelectorAll('.site-card');
       if (!cards) return [];
       const sitesById = new Map();
@@ -93,7 +102,13 @@
       const heading = document.querySelector('[data-role="list-heading"]');
       if (!heading) return;
 
-      const visibleCount = (count !== undefined) ? count : (sitesGrid?.querySelectorAll('.site-card:not(.hidden)').length || 0);
+      const isCategoryMode = window.IORI_PAGE_MODE === 'categories';
+      const visibleCount = (count !== undefined)
+        ? count
+        : (isCategoryMode
+          ? (document.querySelectorAll('.category-card:not(.hidden)').length || 0)
+          : (sitesGrid?.querySelectorAll('.site-card:not(.hidden)').length || 0));
+      const unit = isCategoryMode ? '个分类' : '个书签';
       const isMobile = window.innerWidth < 440;
 
       if (activeCatalog !== undefined) {
@@ -105,13 +120,15 @@
       }
 
       if (keyword) {
-        heading.textContent = isMobile ? `${visibleCount} 个书签` : `搜索结果 · ${visibleCount} 个书签`;
+        heading.textContent = isMobile ? `${visibleCount} ${unit}` : `搜索结果 · ${visibleCount} ${unit}`;
       } else {
         const currentActive = heading.dataset.active;
         if (isMobile) {
-          heading.textContent = `${visibleCount} 个书签`;
+          heading.textContent = `${visibleCount} ${unit}`;
         } else if (currentActive) {
-          heading.textContent = `${currentActive} · ${visibleCount} 个书签`;
+          heading.textContent = `${currentActive} · ${visibleCount} ${unit}`;
+        } else if (isCategoryMode) {
+          heading.textContent = heading.dataset.default || heading.textContent;
         } else {
           heading.textContent = `全部收藏 · ${visibleCount} 个书签`;
         }

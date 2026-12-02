@@ -173,10 +173,11 @@ test('home grid marks the configured mobile card style', async () => {
 });
 
 test('home grid marks style three independently for desktop and mobile', async () => {
+  // 首页已改为分类入口，站点卡片只在列表页（?catalog=all 或分类页）渲染
   const html = await renderHome([
     { key: 'layout_card_style', value: 'style3' },
     { key: 'mobile_layout_card_style', value: 'style3' },
-  ]);
+  ], {}, 'https://example.com/?catalog=all');
 
   assert.match(html, /id="sitesGrid" class="grid grid-cols-3 md:grid-cols-3 lg:grid-cols-4 mobile-card-style3 desktop-card-style3/);
   assert.match(html, /class="site-card[^"\n]*style-3/);
