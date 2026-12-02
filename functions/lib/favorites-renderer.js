@@ -1,15 +1,16 @@
 // functions/lib/favorites-renderer.js
 // 首页「快速访问」区块：按顶层分类分组，列出每个分类里排序最前的若干书签。
 // 目的：首页除了分类入口之外，直接给出可点的常用书签，不必每次都多点一层。
-// 背景可能是花哨的自定义壁纸，所以整块必须有自己的不透明底板与边框，
-// 否则文字会糊在壁纸上。只用 tailwind.min.css 里已存在的原子类。
+// 背景可能是花哨的自定义壁纸，所以整块必须是不透明底板 + 明确分组线，
+// 半透明会让文字糊在壁纸花纹上。只用 tailwind.min.css 里已存在的原子类。
 
 import { escapeHTML, sanitizeUrl } from './utils';
 
-const SHELL_CLASS = 'mt-8 rounded-2xl border border-primary-100 bg-white/90 backdrop-blur shadow-lg p-4 sm:p-6 dark:bg-gray-800/80 dark:border-gray-700';
+const SHELL_CLASS = 'mt-8 rounded-2xl border border-primary-100 bg-white shadow-lg p-4 sm:p-6 dark:bg-gray-800 dark:border-gray-700';
 const CHIP_CLASS = 'inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-primary-50 border border-primary-200 text-gray-800 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-200';
 const LINK_CLASS = 'text-xs text-primary-600 dark:text-primary-300';
 const GROUP_TITLE_CLASS = 'text-sm font-semibold text-gray-900 dark:text-gray-100';
+const GROUP_SPLIT_CLASS = 'border-b border-primary-100 dark:border-gray-700 pb-2 mb-3';
 
 /**
  * @param {Array<{cat: object, count: number, items: Array}>} groups
@@ -19,7 +20,7 @@ const GROUP_TITLE_CLASS = 'text-sm font-semibold text-gray-900 dark:text-gray-10
 export function renderQuickAccess(groups, totalSites) {
   if (!Array.isArray(groups) || groups.length === 0) return '';
 
-  const sections = groups.map(group => {
+  const sections = groups.map((group, index) => {
     const cat = group.cat;
     const name = escapeHTML(cat.catelog);
     const catHref = `?catalog=${encodeURIComponent(String(cat.id))}`;
@@ -32,8 +33,9 @@ export function renderQuickAccess(groups, totalSites) {
       return `<a href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" class="${CHIP_CLASS}" title="${label}" data-quick-link="1">${label}</a>`;
     }).join('');
 
+    const groupClass = index === groups.length - 1 ? 'mb-3' : GROUP_SPLIT_CLASS;
     return `
-      <div class="mb-4">
+      <div class="${groupClass}">
         <div class="flex items-center gap-2 mb-2">
           <a href="${catHref}" class="${GROUP_TITLE_CLASS}">${name}</a>
           <span class="text-xs text-gray-500 dark:text-gray-400">${group.count}</span>
