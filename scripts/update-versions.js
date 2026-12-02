@@ -33,6 +33,7 @@ const HTML_FILES = {
     { file: 'public/js/home-submit.js', pattern: /\/js\/home-submit\.js\?v=[a-zA-Z0-9]+/ },
     { file: 'public/js/home-search.js', pattern: /\/js\/home-search\.js\?v=[a-zA-Z0-9]+/ },
     { file: 'public/js/home-category-nav.js', pattern: /\/js\/home-category-nav\.js\?v=[a-zA-Z0-9]+/ },
+    { file: 'public/js/home-favorites.js', pattern: /\/js\/home-favorites\.js\?v=[a-zA-Z0-9]+/ },
     { file: 'public/js/main.js', pattern: /\/js\/main\.js\?v=[a-zA-Z0-9]+/ },
     { file: 'public/favicon.svg', pattern: /\/favicon\.svg\?v=[a-zA-Z0-9]+/ },
   ],
