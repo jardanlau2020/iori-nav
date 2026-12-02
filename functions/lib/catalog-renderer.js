@@ -6,6 +6,38 @@ import { escapeHTML } from './utils';
 
 const ICON_FOLDER = '<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>';
 
+// 分类卡图标：取该分类（含子分类）下前 4 个书签域名，拼成 2×2 的 favicon 方块。
+// 图标由同源 /i/<host> 提供（functions/i/[[path]].js），全部失败时端点自己回字母图。
+// 样式只下发一次，避免 8 张卡重复内联样式。
+const CATEGORY_ICON_STYLE = '<style>'
+  + '.iori-cg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;'
+  + 'width:44px;height:44px;padding:2px;flex:0 0 auto;border-radius:12px;background:#eef2f7;'
+  + 'box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);overflow:hidden}'
+  + '.iori-cg.is-one{grid-template-columns:1fr;grid-template-rows:1fr}'
+  + '.iori-cg.is-two{grid-template-columns:1fr 1fr;grid-template-rows:1fr}'
+  + '.iori-cgi{width:100%;height:100%;min-width:0;min-height:0;object-fit:cover;border-radius:4px;'
+  + 'background:#e5e7eb;display:block}'
+  + '.iori-cgi-empty{background:#dfe6ef}'
+  + '</style>';
+
+/**
+ * 分类卡图标方块
+ * @param {string[]} hosts - 该分类下前几个书签域名
+ * @returns {string}
+ */
+function buildCategoryIcon(hosts) {
+  const count = hosts.length;
+  const cls = count === 1 ? 'iori-cg is-one' : (count === 2 ? 'iori-cg is-two' : 'iori-cg');
+  const imgs = hosts.map(host => {
+    const src = escapeHTML(`/i/${encodeURIComponent(host)}`);
+    return `<img class="iori-cgi" src="${src}" alt="" width="20" height="20" loading="lazy" decoding="async"`
+      + ` onerror="this.remove()">`;
+  }).join('');
+  // 3 个图标时补一个空位，保持 2×2 网格不塌陷
+  const filler = count === 3 ? '<span class="iori-cgi iori-cgi-empty"></span>' : '';
+  return `<span class="${cls}" aria-hidden="true">${imgs}${filler}</span>`;
+}
+
 /**
  * 首页分类入口卡片
  * @param {Array} cats - 顶层分类数组（含 children）
@@ -16,23 +48,32 @@ const ICON_FOLDER = '<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke
 export function renderCategoryCards(cats, counts, options = {}) {
   if (!cats || cats.length === 0) return '';
   const isCustomWallpaper = Boolean(options.isCustomWallpaper);
+  const iconHosts = options.iconHosts instanceof Map ? options.iconHosts : new Map();
 
+  // 自定义壁纸时不再用半透明白（文字会糊在壁纸花纹上），统一不透明底
   const cardBase = isCustomWallpaper
-    ? 'group relative flex flex-col justify-between h-full rounded-2xl border border-white/40 bg-white/70 backdrop-blur shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-5 dark:bg-gray-800/70 dark:border-gray-700/60'
+    ? 'group relative flex flex-col justify-between h-full rounded-2xl border border-white/60 bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-5 dark:bg-gray-800 dark:border-gray-700'
     : 'group relative flex flex-col justify-between h-full rounded-2xl border border-primary-100/70 bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 p-5 dark:bg-gray-800 dark:border-gray-700';
 
-  return cats.map(cat => {
+  const hasAnyIcon = cats.some(cat => (iconHosts.get(cat.id) || []).length > 0);
+
+  const cards = cats.map(cat => {
     const name = escapeHTML(cat.catelog);
     const siteCount = counts.get(cat.id) || 0;
     const childCount = (cat.children || []).length;
     const meta = childCount > 0 ? `${siteCount} 个书签 · ${childCount} 个子分类` : `${siteCount} 个书签`;
     const initial = escapeHTML(String(cat.catelog || '?').trim().slice(0, 1).toUpperCase());
+    const hosts = iconHosts.get(cat.id) || [];
+
+    const iconHtml = hosts.length > 0
+      ? buildCategoryIcon(hosts)
+      : `<span class="flex-shrink-0 w-11 h-11 rounded-xl bg-primary-50 text-primary-600 dark:bg-gray-700 dark:text-primary-300 flex items-center justify-center font-semibold text-lg">${initial}</span>`;
 
     return `
       <a href="?catalog=${encodeURIComponent(String(cat.id))}" data-id="${cat.id}"
          class="category-card ${cardBase}" aria-label="${name}，${siteCount} 个书签">
         <div class="flex items-start gap-3">
-          <span class="flex-shrink-0 w-11 h-11 rounded-xl bg-primary-50 text-primary-600 dark:bg-gray-700 dark:text-primary-300 flex items-center justify-center font-semibold text-lg">${initial}</span>
+          ${iconHtml}
           <div class="min-w-0">
             <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 truncate" title="${name}">${name}</h3>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">${meta}</p>
@@ -45,6 +86,8 @@ export function renderCategoryCards(cats, counts, options = {}) {
         </span>
       </a>`;
   }).join('');
+
+  return (hasAnyIcon ? CATEGORY_ICON_STYLE : '') + cards;
 }
 
 /**
