@@ -57,6 +57,23 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  // 图标：与 SSR「快速访问」共用 .iori-qi 样式（该样式由服务端一次性下发）。
+  // 真图标来自同源 /i/<host>，上游全挂时该端点返回字母图，所以这里只需要 onerror 兜底。
+  function hostOf(url) {
+    try {
+      var u = new URL(url);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.host.toLowerCase();
+    } catch (e) { return ''; }
+  }
+
+  function iconHtml(name, url) {
+    var host = hostOf(url);
+    if (!host) return '';
+    return '<img src="/i/' + encodeURIComponent(host) + '" alt="" width="16" height="16"'
+      + ' loading="lazy" decoding="async" class="iori-qi" onerror="this.remove()">';
+  }
+
   function renderRecent() {
     var host = document.getElementById('homeRecent');
     if (!host) return;
@@ -74,7 +91,7 @@
       var href = safeUrl(it.url);
       var label = escapeText(it.name || it.url);
       if (!href) return '';
-      return '<a href="' + escapeText(href) + '" target="_blank" rel="noopener noreferrer" class="' + chip + '" title="' + label + '">' + label + '</a>';
+      return '<a href="' + escapeText(href) + '" target="_blank" rel="noopener noreferrer" class="' + chip + '" title="' + label + '">' + iconHtml(it.name, href) + label + '</a>';
     }).join('');
 
     host.innerHTML = ''
