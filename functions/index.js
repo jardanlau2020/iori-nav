@@ -6,6 +6,7 @@ import { getSettingsKeys, parseSettings } from './lib/settings-parser';
 import { renderHorizontalMenu, renderVerticalMenu } from './lib/menu-renderer';
 import { renderSiteCards, renderEmptyState } from './lib/card-renderer';
 import { renderCategoryCards, renderBreadcrumb, renderSubcategoryChips, renderPager } from './lib/catalog-renderer';
+import { renderQuickAccess, renderRecentShell } from './lib/favorites-renderer';
 import { buildCardHydrationState } from './lib/card-model';
 import { ensureSchemaReady } from './lib/schema-migration';
 import { resolveWallpaperUrl } from './lib/wallpaper-defaults';
@@ -301,6 +302,32 @@ export async function onRequest(context) {
     sitesGridMarkup = sites.length > 0
       ? renderSiteCards(sites, S)
       : renderEmptyState(categories.length, S.home_hide_admin);
+  }
+
+  // 首页「最近常用」（前端 localStorage 填充）+「快速访问」（SSR 按分类取排序最前的书签）
+  const QUICK_ACCESS_PER_CATEGORY = 8;
+  let quickAccessMarkup = '';
+  let recentShellMarkup = '';
+  if (isCatalogIndexPage) {
+    const groups = rootCategories.map(cat => {
+      const ids = new Set();
+      const stack = [cat.id];
+      let guard = 0;
+      while (stack.length > 0 && guard < 900) {
+        const id = stack.pop();
+        if (ids.has(id)) continue;
+        ids.add(id);
+        const node = categoryMap.get(id);
+        if (node && node.children) node.children.forEach(child => stack.push(child.id));
+        guard += 1;
+      }
+      // allSites 已按 sort_order ASC, create_time DESC 排序，直接截取即为该分类内最靠前的书签
+      const items = allSites.filter(site => ids.has(site.catelog_id)).slice(0, QUICK_ACCESS_PER_CATEGORY);
+      return { cat, count: subtreeSiteCounts.get(cat.id) || 0, items };
+    }).filter(group => group.items.length > 0);
+
+    quickAccessMarkup = renderQuickAccess(groups, allSites.length);
+    recentShellMarkup = renderRecentShell();
   }
 
   // 分类页的面包屑 / 子分类 / 分页（首页分类入口不需要面包屑，但给一个"查看全部"入口）
@@ -661,6 +688,8 @@ export async function onRequest(context) {
     'HITOKOTO_CONTENT': hitokotoContent,
     'HITOKOTO_STYLE': hitokotoStyle,
     'SITES_GRID': sitesGridMarkup,
+    'HOME_RECENT': recentShellMarkup,
+    'HOME_QUICK_ACCESS': quickAccessMarkup,
     'CATALOG_BREADCRUMB': breadcrumbHtml,
     'CATALOG_PAGER': pagerHtml,
     'PAGE_MODE': isCatalogIndexPage ? 'categories' : 'sites',
