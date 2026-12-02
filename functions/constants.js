@@ -26,7 +26,7 @@ export const PREVIOUS_SCHEMA_VERSION = 'v5';
 // 首页 HTML 缓存版本 - 修改此值会强制刷新首页缓存
 // v42：TTL 从 30 天缩短到 6 小时。缓存键还带 D1 generation，数据写入后轮换。
 // v44：强制刷新首页缓存（v43 的缓存是分类数据修复前写入的，会渲染出已合并的旧顶层分类）。
-export const HOME_CACHE_VERSION = 'v47';
+export const HOME_CACHE_VERSION = 'v48';
 
 // 首页 HTML 缓存与 dirty 标记 TTL（6 小时）
 //
