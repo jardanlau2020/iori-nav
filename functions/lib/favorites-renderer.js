@@ -1,11 +1,11 @@
 // functions/lib/favorites-renderer.js
-// 首页「快速访问」区块：按顶层分类分组，列出每个分类里排序最前的若干书签。
-// 目的：首页除了分类入口之外，直接给出可点的常用书签，不必每次都多点一层。
+// 首页「常用」区块：按固定清单（functions/constants.js 的 HOME_PINNED，或 D1 settings 的
+// home_pinned 覆盖值）渲染书签，组顺序与组内顺序都按清单，不再按分类或 sort_order 取数。
 // 背景可能是花哨的自定义壁纸，所以整块必须是不透明底板 + 明确分组线，
 // 半透明会让文字糊在壁纸花纹上。只用 tailwind.min.css 里已存在的原子类。
 //
 // 图标：走同源 /i/<host>（functions/i/[[path]].js 代理 + 边缘缓存）。
-// 图标样式用一次性 <style> 块下发，避免 50+ 个 chip 各自重复一大串内联样式。
+// 图标样式用一次性 <style> 块下发，避免几十个 chip 各自重复一大串内联样式。
 
 import { escapeHTML, sanitizeUrl } from './utils';
 
@@ -17,9 +17,12 @@ const GROUP_SPLIT_CLASS = 'border-b border-primary-100 dark:border-gray-700 pb-2
 
 // 图标尺寸/圆角/占位底色集中在这里。图标本身由 /i/<host> 提供，
 // 上游全挂时该端点自己返回字母图，所以 img 不需要 onerror 之外的回退层。
+// .iori-qa / .iori-qa-t 保证 375px 窄屏下超长书签名不会把页面撑出横向滚动。
 const ICON_STYLE_BLOCK = '<style>'
   + '.iori-qi{width:16px;height:16px;margin-right:6px;flex:0 0 auto;border-radius:4px;'
   + 'object-fit:cover;background:#e5e7eb;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}'
+  + '.iori-qa{max-width:100%}'
+  + '.iori-qa-t{min-width:0;overflow-wrap:anywhere;word-break:break-word}'
   + '</style>';
 
 /**
@@ -51,7 +54,8 @@ function iconMarkup(site) {
 }
 
 /**
- * @param {Array<{cat: object, count: number, items: Array}>} groups
+ * 渲染「常用」区块
+ * @param {Array<{title: string, items: Array}>} groups 调用方已按清单顺序排好，items 已按组内顺序
  * @param {number} totalSites
  * @returns {string}
  */
@@ -59,26 +63,25 @@ export function renderQuickAccess(groups, totalSites) {
   if (!Array.isArray(groups) || groups.length === 0) return '';
 
   const sections = groups.map((group, index) => {
-    const cat = group.cat;
-    const name = escapeHTML(cat.catelog);
-    const catHref = `?catalog=${encodeURIComponent(String(cat.id))}`;
-    const chips = group.items.map(site => {
+    const title = escapeHTML(group.title || '');
+    const items = Array.isArray(group.items) ? group.items : [];
+    const chips = items.map(site => {
       const label = escapeHTML(site.name || '未命名');
       const href = sanitizeUrl(site.url);
       const icon = iconMarkup(site);
+      const inner = `${icon}<span class="iori-qa-t">${label}</span>`;
       if (!href) {
-        return `<span class="${CHIP_CLASS} opacity-60" title="未提供链接">${icon}${label}</span>`;
+        return `<span class="${CHIP_CLASS} iori-qa opacity-60" title="未提供链接">${inner}</span>`;
       }
-      return `<a href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" class="${CHIP_CLASS}" title="${label}" data-quick-link="1">${icon}${label}</a>`;
+      return `<a href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" class="${CHIP_CLASS} iori-qa" title="${label}" data-quick-link="1">${inner}</a>`;
     }).join('');
 
     const groupClass = index === groups.length - 1 ? 'mb-3' : GROUP_SPLIT_CLASS;
     return `
       <div class="${groupClass}">
         <div class="flex items-center gap-2 mb-2">
-          <a href="${catHref}" class="${GROUP_TITLE_CLASS}">${name}</a>
-          <span class="text-xs text-gray-500 dark:text-gray-400">${group.count}</span>
-          <a href="${catHref}" class="ml-auto ${LINK_CLASS}">查看全部 →</a>
+          <span class="${GROUP_TITLE_CLASS}">${title}</span>
+          <span class="text-xs text-gray-500 dark:text-gray-400">${items.length}</span>
         </div>
         <div class="flex flex-wrap gap-2">${chips}</div>
       </div>`;
@@ -88,7 +91,7 @@ export function renderQuickAccess(groups, totalSites) {
     ${ICON_STYLE_BLOCK}
     <div id="homeQuickAccess" class="${SHELL_CLASS}">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">快速访问 · 按分类</h2>
+        <h2 class="text-base font-semibold text-gray-900 dark:text-gray-100">常用</h2>
         <a href="?catalog=all" class="${LINK_CLASS}">全部 ${totalSites} 个书签 →</a>
       </div>
       ${sections}

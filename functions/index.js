@@ -1,6 +1,6 @@
 // functions/index.js
 import { isAdminAuthenticated, getHomeCacheKey, clearHomeCacheDirtyIfValue, markHomeCacheDirty, getHomeCacheDirtyValue, getGraphCacheGeneration, writeHomeCacheIfUnchanged } from './_middleware';
-import { FONT_MAP } from './constants';
+import { FONT_MAP, HOME_PINNED } from './constants';
 import { escapeHTML, sanitizeUrl, normalizeSortOrder, getStyleStr, sanitizeStyleColor } from './lib/utils';
 import { getSettingsKeys, parseSettings } from './lib/settings-parser';
 import { renderHorizontalMenu, renderVerticalMenu } from './lib/menu-renderer';
@@ -18,6 +18,45 @@ async function getTemplateHtml(env, requestUrl) {
   const res = await env.ASSETS.fetch(new URL('/index.html', requestUrl));
   cachedTemplateHtml = await res.text();
   return cachedTemplateHtml;
+}
+
+// 首页「常用」清单：默认取常量 HOME_PINNED，可被 D1 settings 的 home_pinned 覆盖。
+// 覆盖值为同结构 JSON（[{ title, ids: [] }]）；解析失败或结构不合法时回退常量，
+// 保证首页永远有内容可渲染，不会因为一条设置写坏而空白。
+const HOME_PINNED_SETTING_KEY = 'home_pinned';
+
+function normalizePinnedPlan(raw) {
+  if (!Array.isArray(raw)) return null;
+  const plan = [];
+  for (const group of raw) {
+    if (!group || typeof group !== 'object') return null;
+    const title = typeof group.title === 'string' ? group.title.trim() : '';
+    if (!title) return null;
+    if (!Array.isArray(group.ids)) return null;
+    const ids = group.ids
+      .map(value => Number(value))
+      .filter(value => Number.isInteger(value) && value > 0);
+    if (ids.length === 0) return null;
+    plan.push({ title, ids });
+  }
+  return plan.length > 0 ? plan : null;
+}
+
+async function resolveHomePinned(env) {
+  try {
+    const row = await env.NAV_DB.prepare('SELECT value FROM settings WHERE key = ?')
+      .bind(HOME_PINNED_SETTING_KEY)
+      .first();
+    const value = row && row.value;
+    if (typeof value === 'string' && value.trim()) {
+      const plan = normalizePinnedPlan(JSON.parse(value));
+      if (plan) return plan;
+      console.warn('home_pinned 结构不合法，回退 HOME_PINNED 常量');
+    }
+  } catch (e) {
+    console.warn('home_pinned 读取失败，回退 HOME_PINNED 常量:', e && e.message);
+  }
+  return HOME_PINNED;
 }
 
 function getThemeClasses(isCustomWallpaper) {
@@ -341,28 +380,16 @@ export async function onRequest(context) {
       : renderEmptyState(categories.length, S.home_hide_admin);
   }
 
-  // 首页「最近常用」（前端 localStorage 填充）+「快速访问」（SSR 按分类取排序最前的书签）
-  const QUICK_ACCESS_PER_CATEGORY = 8;
+  // 首页「最近常用」（前端 localStorage 填充）+「常用」（SSR 固定清单 HOME_PINNED）
+  // 清单按人工选定的组与组内顺序渲染，不再按分类截取 sort_order 前 N 条。
   let quickAccessMarkup = '';
   let recentShellMarkup = '';
   if (isCatalogIndexPage) {
-    const groups = rootCategories.map(cat => {
-      const ids = new Set();
-      const stack = [cat.id];
-      let guard = 0;
-      while (stack.length > 0 && guard < 900) {
-        const id = stack.pop();
-        if (ids.has(id)) continue;
-        ids.add(id);
-        const node = categoryMap.get(id);
-        if (node && node.children) node.children.forEach(child => stack.push(child.id));
-        guard += 1;
-      }
-      // allSites 已按 sort_order ASC, create_time DESC 排序，直接截取即为该分类内最靠前的书签
-      const items = allSites.filter(site => ids.has(site.catelog_id)).slice(0, QUICK_ACCESS_PER_CATEGORY);
-      return { cat, count: subtreeSiteCounts.get(cat.id) || 0, items };
-    }).filter(group => group.items.length > 0);
-
+    const pinnedPlan = await resolveHomePinned(env);
+    const siteById = new Map(allSites.map(site => [site.id, site]));
+    const groups = pinnedPlan
+      .map(group => ({ title: group.title, items: group.ids.map(id => siteById.get(id)).filter(Boolean) }))
+      .filter(group => group.items.length > 0);
     quickAccessMarkup = renderQuickAccess(groups, allSites.length);
     recentShellMarkup = renderRecentShell();
   }

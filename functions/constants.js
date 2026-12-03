@@ -26,7 +26,8 @@ export const PREVIOUS_SCHEMA_VERSION = 'v5';
 // 首页 HTML 缓存版本 - 修改此值会强制刷新首页缓存
 // v42：TTL 从 30 天缩短到 6 小时。缓存键还带 D1 generation，数据写入后轮换。
 // v44：强制刷新首页缓存（v43 的缓存是分类数据修复前写入的，会渲染出已合并的旧顶层分类）。
-export const HOME_CACHE_VERSION = 'v48';
+// v49：首页「快速访问 · 按分类」改为固定清单「常用」（HOME_PINNED / settings.home_pinned）。
+export const HOME_CACHE_VERSION = 'v49';
 
 // 首页 HTML 缓存与 dirty 标记 TTL（6 小时）
 //
@@ -38,6 +39,17 @@ export const HOME_CACHE_VERSION = 'v48';
 // 此时若 D1 generation 轮换也失败，旧请求仍可能在原版本下回填。TTL 限制这类
 // 故障下的陈旧窗口；正常写入靠版本键隔离旧请求，不依赖 dirty 的条件清除。
 export const HOME_CACHE_TTL = 21600;
+
+// 首页「常用」区块的固定清单：组顺序 = 渲染顺序，组内 ids 顺序 = 展示顺序。
+// 只使用 sites 表里已存在的 id；查不到的 id 在渲染时跳过，不会报错。
+// D1 settings 里 key=home_pinned 可用同结构 JSON 覆盖，调整清单不必改代码。
+export const HOME_PINNED = [
+  { title: '技术圈', ids: [264, 267, 14, 266, 269, 284, 283, 261, 268, 265] },
+  { title: '工具 · IP 与网络', ids: [129, 127, 125, 126, 128, 11, 123, 89, 54] },
+  { title: 'AI', ids: [239, 13, 1, 202, 21, 201, 229, 236, 222, 215] },
+  { title: '影音', ids: [3, 538, 4, 26, 539, 529] },
+  { title: '其他', ids: [5, 17, 686, 687] },
+];
 
 // 数据库表结构定义
 export const DB_SCHEMA = `
