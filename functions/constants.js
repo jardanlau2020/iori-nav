@@ -27,7 +27,8 @@ export const PREVIOUS_SCHEMA_VERSION = 'v5';
 // v42：TTL 从 30 天缩短到 6 小时。缓存键还带 D1 generation，数据写入后轮换。
 // v44：强制刷新首页缓存（v43 的缓存是分类数据修复前写入的，会渲染出已合并的旧顶层分类）。
 // v49：首页「快速访问 · 按分类」改为固定清单「常用」（HOME_PINNED / settings.home_pinned）。
-export const HOME_CACHE_VERSION = 'v49';
+// v50：「常用」工具组末位由 id 54（caddy_install）换成 691（GitHub 主页 https://github.com/）。
+export const HOME_CACHE_VERSION = 'v50';
 
 // 首页 HTML 缓存与 dirty 标记 TTL（6 小时）
 //
@@ -45,7 +46,7 @@ export const HOME_CACHE_TTL = 21600;
 // D1 settings 里 key=home_pinned 可用同结构 JSON 覆盖，调整清单不必改代码。
 export const HOME_PINNED = [
   { title: '技术圈', ids: [264, 267, 14, 266, 269, 284, 283, 261, 268, 265] },
-  { title: '工具 · IP 与网络', ids: [129, 127, 125, 126, 128, 11, 123, 89, 54] },
+  { title: '工具 · IP 与网络', ids: [129, 127, 125, 126, 128, 11, 123, 89, 691] },
   { title: 'AI', ids: [239, 13, 1, 202, 21, 201, 229, 236, 222, 215] },
   { title: '影音', ids: [3, 538, 4, 26, 539, 529] },
   { title: '其他', ids: [5, 17, 686, 687] },
