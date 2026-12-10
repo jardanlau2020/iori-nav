@@ -121,14 +121,11 @@ jobs:
             echo "PR 已存在，跳过"
             exit 0
           fi
-          gh pr create --base "$MY_BRANCH" --head "${{ steps.branch.outputs.name }}" \
+          BODY=$(printf '自动生成的上游同步 PR。\n\n- 上游：`%s` 分支 `%s`\n- 本仓 `%s` 相对上游：ahead `%s` / behind `%s`\n- 判定：**规则 ②  fork 有本地补丁，只开 PR，不自动合**\n- 同一 workflow 已把合并结果部署为 Pages 预览，分支 `%s`\n' \
+            "${UP_REPO}" "${UP_BRANCH}" "${MY_BRANCH}" "${{ steps.count.outputs.ahead }}" "${{ steps.count.outputs.behind }}" "${{ steps.branch.outputs.name }}")
+          gh pr create --base "${MY_BRANCH}" --head "${{ steps.branch.outputs.name }}" \
             --title "[upstream-sync] 合并上游 ${UP_REPO}（本地 ahead ${{ steps.count.outputs.ahead }}）" \
-            --body "自动生成的上游同步 PR。
-
-- 上游：\`${UP_REPO}\` 分支 \`${UP_BRANCH}\`
-- 本仓 \`${MY_BRANCH}\` 相对上游：ahead \`${{ steps.count.outputs.ahead }}\` / behind \`${{ steps.count.outputs.behind }}\`
-- 判定：**规则 ② —— fork 有本地补丁，只开 PR，不自动合**
-- 同一 workflow 已把合并结果部署为 Pages 预览（分支 \`${{ steps.branch.outputs.name }}\`）"
+            --body "$BODY"
 
   deploy-preview:
     name: 部署预览
