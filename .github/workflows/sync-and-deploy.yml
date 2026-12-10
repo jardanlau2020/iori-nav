@@ -1,0 +1,171 @@
+name: Sync upstream + deploy (iori-nav)
+
+# 一个文件里做完「同步上游 + 部署」。
+# 原因：GITHUB_TOKEN 推的 commit 不会触发另一个 workflow 的 on: push，
+#       所以把 sync 和 deploy 拆成两个文件时，同步成功线上也不会变（iori-nav 旧结构的坑）。
+#
+# 判定规则（与 refs/upstream-sync-台账-20261210.md 一致）：
+#   ① 纯 fork、ahead=0  → 直接 fast-forward master 并部署生产
+#   ② fork 且 ahead>0   → 只开 PR，不自动合；同时把合并结果部署成 Pages 预览供人看
+#
+# Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID；
+#          UPSTREAM_SYNC_TOKEN 可选（有就用，没有再退回 GITHUB_TOKEN）
+
+on:
+  schedule:
+    - cron: "30 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  deployments: write
+
+concurrency:
+  group: sync-deploy-iori-nav
+  cancel-in-progress: false
+
+env:
+  UP_REPO: jy02739244/iori-nav
+  UP_BRANCH: master
+  MY_BRANCH: master
+  PROJECT: iori-nav
+
+jobs:
+  sync:
+    name: 比对并同步上游
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      behind: ${{ steps.count.outputs.behind }}
+      ahead: ${{ steps.count.outputs.ahead }}
+      branch: ${{ steps.branch.outputs.name }}
+      mode: ${{ steps.count.outputs.mode }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MY_BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: 配置 git 身份
+        run: |
+          git config user.name  "upstream-sync[bot]"
+          git config user.email "upstream-sync@users.noreply.github.com"
+
+      - name: 拉上游
+        run: |
+          git remote add upstream "https://github.com/${UP_REPO}.git"
+          git fetch --no-tags upstream "${UP_BRANCH}"
+          echo "本仓 HEAD : $(git rev-parse --short HEAD)"
+          echo "上游 HEAD : $(git rev-parse --short upstream/${UP_BRANCH})"
+
+      - name: 计数 ahead / behind
+        id: count
+        run: |
+          BEHIND=$(git rev-list --count HEAD..upstream/${UP_BRANCH})
+          AHEAD=$(git rev-list --count upstream/${UP_BRANCH}..HEAD)
+          echo "behind=${BEHIND}" >> "$GITHUB_OUTPUT"
+          echo "ahead=${AHEAD}"  >> "$GITHUB_OUTPUT"
+          if [ "$BEHIND" -eq 0 ]; then
+            MODE=noop
+          elif [ "$AHEAD" -eq 0 ]; then
+            MODE=fastforward
+          else
+            MODE=pullrequest
+          fi
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "behind=${BEHIND} ahead=${AHEAD} mode=${MODE}"
+          {
+            echo "### 上游比对"
+            echo ""
+            echo "| behind | ahead | 判定 |"
+            echo "|---|---|---|"
+            echo "| ${BEHIND} | ${AHEAD} | ${MODE} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 建预览分支
+        id: branch
+        if: steps.count.outputs.behind != '0'
+        run: |
+          NAME="sync/upstream-$(date -u +%Y%m%d)"
+          git checkout -B "$NAME" "origin/${MY_BRANCH}"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          git merge --no-edit "upstream/${UP_BRANCH}"
+          git push --force-with-lease origin "$NAME"
+
+      # 规则 ①：纯 fork，直接快进 master（这一步之后同 job 内立刻部署）
+      - name: fast-forward master
+        if: steps.count.outputs.mode == 'fastforward'
+        run: |
+          git checkout "$MY_BRANCH"
+          git merge --ff-only "upstream/${UP_BRANCH}"
+          git push origin "$MY_BRANCH"
+
+      # 规则 ②：有本地补丁，只开 PR，绝不自动合
+      - name: 开 PR（已存在则跳过）
+        if: steps.count.outputs.mode == 'pullrequest'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          BODY=$(printf '自动生成的上游同步 PR。\n\n- 上游：`%s` 分支 `%s`\n- 本仓 `%s` 相对上游：ahead `%s` / behind `%s`\n- 判定：**规则 ② —— fork 有本地补丁，只开 PR，不自动合**\n- 同一 workflow 已把合并结果部署为 Pages 预览，见本次 run 的 deploy-preview 作业\n' \
+            "$UP_REPO" "$UP_BRANCH" "$MY_BRANCH" "${{ steps.count.outputs.ahead }}" "${{ steps.count.outputs.behind }}")
+          if gh pr list --head "${{ steps.branch.outputs.name }}" --state open --json number -q '.[0].number' | grep -q .; then
+            echo "PR 已存在，跳过"
+          else
+            gh pr create --base "$MY_BRANCH" --head "${{ steps.branch.outputs.name }}" \
+              --title "[upstream-sync] 合并上游 ${UP_REPO}（本地 ahead ${{ steps.count.outputs.ahead }}）" \
+              --body "$BODY"
+          fi
+
+  deploy-preview:
+    name: 部署预览（合并结果）
+    needs: sync
+    if: needs.sync.outputs.behind != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout 同步分支
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.branch || env.MY_BRANCH }}
+
+      - name: Deploy preview to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          wranglerVersion: "4"
+          command: >-
+            pages deploy public
+            --project-name=${{ env.PROJECT }}
+            --branch=${{ needs.sync.outputs.branch || env.MY_BRANCH }}
+            --commit-dirty=true
+
+  deploy-prod:
+    name: 部署生产（仅 fast-forward 路径）
+    needs: sync
+    if: needs.sync.outputs.mode == 'fastforward'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MY_BRANCH }}
+
+      - name: Deploy to Cloudflare Pages (production)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          wranglerVersion: "4"
+          command: >-
+            pages deploy public
+            --project-name=${{ env.PROJECT }}
+            --branch=${{ env.MY_BRANCH }}
+            --commit-dirty=true
