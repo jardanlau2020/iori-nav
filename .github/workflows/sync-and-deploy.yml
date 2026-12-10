@@ -2,14 +2,15 @@ name: Sync upstream + deploy (iori-nav)
 
 # 一个文件里做完「同步上游 + 部署」。
 # 原因：GITHUB_TOKEN 推的 commit 不会触发另一个 workflow 的 on: push，
-#       所以把 sync 和 deploy 拆成两个文件时，同步成功线上也不会变（iori-nav 旧结构的坑）。
+#       所以把 sync 与 deploy 拆成两个文件时，同步成功线上也不会变（iori-nav 旧结构的坑）。
 #
-# 判定规则（与 refs/upstream-sync-台账-20261210.md 一致）：
-#   ① 纯 fork、ahead=0  → 直接 fast-forward master 并部署生产
-#   ② fork 且 ahead>0   → 只开 PR，不自动合；同时把合并结果部署成 Pages 预览供人看
+# 判定（与 refs/upstream-sync-台账-20261210.md 一致）：
+#   ① 纯 fork、ahead=0  → fast-forward master，同 job 部署生产
+#   ② ahead>0、能干净合并 → 只开 PR，不自动合；把合并结果部署成 Pages 预览
+#   ③ ahead>0、有冲突    → 不合、不开 PR 也 不 报红：把冲突文件列进 summary，
+#                          部署「上游原样」预览供人对照，run 仍是绿的（红点会被无视，不要制造红点）
 #
-# Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID；
-#          UPSTREAM_SYNC_TOKEN 可选（有就用，没有再退回 GITHUB_TOKEN）
+# Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID；UPSTREAM_SYNC_TOKEN 可选
 
 on:
   schedule:
@@ -39,8 +40,8 @@ jobs:
     outputs:
       behind: ${{ steps.count.outputs.behind }}
       ahead: ${{ steps.count.outputs.ahead }}
-      branch: ${{ steps.branch.outputs.name }}
       mode: ${{ steps.count.outputs.mode }}
+      branch: ${{ steps.branch.outputs.name }}
 
     steps:
       - name: Checkout
@@ -67,36 +68,42 @@ jobs:
         run: |
           BEHIND=$(git rev-list --count HEAD..upstream/${UP_BRANCH})
           AHEAD=$(git rev-list --count upstream/${UP_BRANCH}..HEAD)
-          echo "behind=${BEHIND}" >> "$GITHUB_OUTPUT"
-          echo "ahead=${AHEAD}"  >> "$GITHUB_OUTPUT"
-          if [ "$BEHIND" -eq 0 ]; then
-            MODE=noop
-          elif [ "$AHEAD" -eq 0 ]; then
-            MODE=fastforward
-          else
-            MODE=pullrequest
-          fi
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          if [ "$BEHIND" -eq 0 ]; then MODE=noop
+          elif [ "$AHEAD" -eq 0 ]; then MODE=fastforward
+          else MODE=pullrequest; fi
+          { echo "behind=${BEHIND}"; echo "ahead=${AHEAD}"; echo "mode=${MODE}"; } >> "$GITHUB_OUTPUT"
           echo "behind=${BEHIND} ahead=${AHEAD} mode=${MODE}"
-          {
-            echo "### 上游比对"
-            echo ""
-            echo "| behind | ahead | 判定 |"
-            echo "|---|---|---|"
-            echo "| ${BEHIND} | ${AHEAD} | ${MODE} |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### 上游比对"; echo ""; echo "| behind | ahead | 判定 |"; echo "|---|---|---|"; \
+            echo "| ${BEHIND} | ${AHEAD} | ${MODE} |"; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 建预览分支
-        id: branch
+      # 规则 ①②：能干净合并就建分支
+      - name: 合并到同步分支
+        id: merge
         if: steps.count.outputs.behind != '0'
         run: |
-          NAME="sync/upstream-$(date -u +%Y%m%d)"
+          NAME="sync-upstream-$(date -u +%Y%m%d)"
           git checkout -B "$NAME" "origin/${MY_BRANCH}"
+          if git merge --no-edit "upstream/${UP_BRANCH}"; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+            git push --force-with-lease origin "$NAME"
+          else
+            echo "clean=false" >> "$GITHUB_OUTPUT"
+            CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            git merge --abort
+            # 规则 ③：冲突不报红，改部署「上游原样」预览，冲突清单进 summary
+            git checkout -B "$NAME" "upstream/${UP_BRANCH}"
+            git push --force-with-lease origin "$NAME"
+            {
+              echo "### 合并冲突（规则 ③：不自动合，交人）"
+              echo ""
+              echo "冲突文件：\`${CONFLICTS}\`"
+              echo ""
+              echo "本次预览部署的是**上游原样**，用于对照；生产分支未改动。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
-          git merge --no-edit "upstream/${UP_BRANCH}"
-          git push --force-with-lease origin "$NAME"
 
-      # 规则 ①：纯 fork，直接快进 master（这一步之后同 job 内立刻部署）
+      # 规则 ①：纯 fork，直接快进 master
       - name: fast-forward master
         if: steps.count.outputs.mode == 'fastforward'
         run: |
@@ -104,24 +111,27 @@ jobs:
           git merge --ff-only "upstream/${UP_BRANCH}"
           git push origin "$MY_BRANCH"
 
-      # 规则 ②：有本地补丁，只开 PR，绝不自动合
+      # 规则 ②：有本地补丁且干净合并，只开 PR，绝不自动合
       - name: 开 PR（已存在则跳过）
-        if: steps.count.outputs.mode == 'pullrequest'
+        if: steps.count.outputs.mode == 'pullrequest' && steps.merge.outputs.clean == 'true'
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          BODY=$(printf '自动生成的上游同步 PR。\n\n- 上游：`%s` 分支 `%s`\n- 本仓 `%s` 相对上游：ahead `%s` / behind `%s`\n- 判定：**规则 ② —— fork 有本地补丁，只开 PR，不自动合**\n- 同一 workflow 已把合并结果部署为 Pages 预览，见本次 run 的 deploy-preview 作业\n' \
-            "$UP_REPO" "$UP_BRANCH" "$MY_BRANCH" "${{ steps.count.outputs.ahead }}" "${{ steps.count.outputs.behind }}")
           if gh pr list --head "${{ steps.branch.outputs.name }}" --state open --json number -q '.[0].number' | grep -q .; then
             echo "PR 已存在，跳过"
-          else
-            gh pr create --base "$MY_BRANCH" --head "${{ steps.branch.outputs.name }}" \
-              --title "[upstream-sync] 合并上游 ${UP_REPO}（本地 ahead ${{ steps.count.outputs.ahead }}）" \
-              --body "$BODY"
+            exit 0
           fi
+          gh pr create --base "$MY_BRANCH" --head "${{ steps.branch.outputs.name }}" \
+            --title "[upstream-sync] 合并上游 ${UP_REPO}（本地 ahead ${{ steps.count.outputs.ahead }}）" \
+            --body "自动生成的上游同步 PR。
+
+- 上游：\`${UP_REPO}\` 分支 \`${UP_BRANCH}\`
+- 本仓 \`${MY_BRANCH}\` 相对上游：ahead \`${{ steps.count.outputs.ahead }}\` / behind \`${{ steps.count.outputs.behind }}\`
+- 判定：**规则 ② —— fork 有本地补丁，只开 PR，不自动合**
+- 同一 workflow 已把合并结果部署为 Pages 预览（分支 \`${{ steps.branch.outputs.name }}\`）"
 
   deploy-preview:
-    name: 部署预览（合并结果）
+    name: 部署预览
     needs: sync
     if: needs.sync.outputs.behind != '0'
     runs-on: ubuntu-latest
@@ -130,7 +140,7 @@ jobs:
       - name: Checkout 同步分支
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.sync.outputs.branch || env.MY_BRANCH }}
+          ref: ${{ needs.sync.outputs.branch }}
 
       - name: Deploy preview to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
@@ -141,8 +151,8 @@ jobs:
           wranglerVersion: "4"
           command: >-
             pages deploy public
-            --project-name=${{ env.PROJECT }}
-            --branch=${{ needs.sync.outputs.branch || env.MY_BRANCH }}
+            --project-name=iori-nav
+            --branch=${{ needs.sync.outputs.branch }}
             --commit-dirty=true
 
   deploy-prod:
@@ -155,7 +165,7 @@ jobs:
       - name: Checkout master
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.MY_BRANCH }}
+          ref: master
 
       - name: Deploy to Cloudflare Pages (production)
         uses: cloudflare/wrangler-action@v3
@@ -166,6 +176,6 @@ jobs:
           wranglerVersion: "4"
           command: >-
             pages deploy public
-            --project-name=${{ env.PROJECT }}
-            --branch=${{ env.MY_BRANCH }}
+            --project-name=iori-nav
+            --branch=master
             --commit-dirty=true
