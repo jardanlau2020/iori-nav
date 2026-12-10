@@ -1,16 +1,21 @@
 name: Sync upstream + deploy (iori-nav)
 
 # 一个文件里做完「同步上游 + 部署」。
-# 原因：GITHUB_TOKEN 推的 commit 不会触发另一个 workflow 的 on: push，
-#       所以把 sync 与 deploy 拆成两个文件时，同步成功线上也不会变（iori-nav 旧结构的坑）。
+# 为什么必须同文件：GITHUB_TOKEN 推的 commit 不会触发另一个 workflow 的 on: push，
+#   拆成 sync.yml + deploy.yml 时，同步成功线上也不会变（iori-nav 旧结构就是这个坑）。
+#
+# 为什么推之前要丢弃上游对 .github/workflows 的改动：
+#   实测 `! [remote rejected] ... refusing to allow a GitHub App to create or update workflow
+#   .github/workflows/extension-release.yml without workflows permission`（run 48502756092）。
+#   GITHUB_TOKEN 永远没有 workflows 权限，上游一改 workflow 文件整次同步就 403 死。
+#   这正是 iori-nav 12-05 起连红 5 天的真实原因（不是 action 提示的「GitHub 暂停」）。
+#   要连上游 workflow 一起同步，必须用带 Workflows:write 的 PAT（secret UPSTREAM_SYNC_TOKEN）。
 #
 # 判定（与 refs/upstream-sync-台账-20261210.md 一致）：
-#   ① 纯 fork、ahead=0  → fast-forward master，同 job 部署生产
-#   ② ahead>0、能干净合并 → 只开 PR，不自动合；把合并结果部署成 Pages 预览
-#   ③ ahead>0、有冲突    → 不合、不开 PR 也 不 报红：把冲突文件列进 summary，
-#                          部署「上游原样」预览供人对照，run 仍是绿的（红点会被无视，不要制造红点）
-#
-# Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID；UPSTREAM_SYNC_TOKEN 可选
+#   ① 纯 fork、ahead=0        → 合上游后部署生产
+#   ② ahead>0、能干净合并      → 只开 PR，不自动合；把合并结果部署成预览
+#   ③ ahead>0、有冲突          → 不合、不开 PR、不报红；冲突清单进 summary，
+#                               预览部署上游原样供对照，生产分支不动
 
 on:
   schedule:
@@ -30,7 +35,6 @@ env:
   UP_REPO: jy02739244/iori-nav
   UP_BRANCH: master
   MY_BRANCH: master
-  PROJECT: iori-nav
 
 jobs:
   sync:
@@ -76,44 +80,52 @@ jobs:
           { echo "### 上游比对"; echo ""; echo "| behind | ahead | 判定 |"; echo "|---|---|---|"; \
             echo "| ${BEHIND} | ${AHEAD} | ${MODE} |"; } >> "$GITHUB_STEP_SUMMARY"
 
-      # 规则 ①②：能干净合并就建分支
       - name: 合并到同步分支
-        id: merge
+        id: branch
         if: steps.count.outputs.behind != '0'
         run: |
           NAME="sync-upstream-$(date -u +%Y%m%d)"
-          git checkout -B "$NAME" "origin/${MY_BRANCH}"
-          if git merge --no-edit "upstream/${UP_BRANCH}"; then
-            echo "clean=true" >> "$GITHUB_OUTPUT"
-            git push --force-with-lease origin "$NAME"
-          else
-            echo "clean=false" >> "$GITHUB_OUTPUT"
-            CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
-            git merge --abort
-            # 规则 ③：冲突不报红，改部署「上游原样」预览，冲突清单进 summary
-            git checkout -B "$NAME" "upstream/${UP_BRANCH}"
-            git push --force-with-lease origin "$NAME"
-            {
-              echo "### 合并冲突（规则 ③：不自动合，交人）"
-              echo ""
-              echo "冲突文件：\`${CONFLICTS}\`"
-              echo ""
-              echo "本次预览部署的是**上游原样**，用于对照；生产分支未改动。"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          git checkout -B "$NAME" "origin/${MY_BRANCH}"
 
-      # 规则 ①：纯 fork，直接快进 master
+          set +e
+          git merge --no-edit "upstream/${UP_BRANCH}"
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            git merge --abort || git reset --hard "origin/${MY_BRANCH}"
+            git checkout -B "$NAME" "upstream/${UP_BRANCH}"
+            echo "clean=false" >> "$GITHUB_OUTPUT"
+            { echo "### 合并冲突（规则 ③：不自动合，交人）"; echo ""; \
+              echo "冲突文件：\`${CONFLICTS}\`"; echo ""; \
+              echo "本次预览部署的是**上游原样**；生产分支未改动。"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # 无 workflows 权限：保留本仓 .github/workflows，否则 push 必 403
+          if git diff --name-only "origin/${MY_BRANCH}" HEAD -- .github/workflows | grep -q .; then
+            git checkout "origin/${MY_BRANCH}" -- .github/workflows
+            git commit --no-edit -m "ci: 保留本仓 .github/workflows（GITHUB_TOKEN 无 workflows 权限）"
+            { echo ""; echo "上游对 \`.github/workflows\` 的改动已丢弃（权限所限）。"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          git push --force origin "$NAME"
+
       - name: fast-forward master
         if: steps.count.outputs.mode == 'fastforward'
         run: |
           git checkout "$MY_BRANCH"
-          git merge --ff-only "upstream/${UP_BRANCH}"
+          git merge --no-edit "upstream/${UP_BRANCH}"
+          if git diff --name-only "origin/${MY_BRANCH}" HEAD -- .github/workflows | grep -q .; then
+            git checkout "origin/${MY_BRANCH}" -- .github/workflows
+            git commit --no-edit -m "ci: 保留本仓 .github/workflows（GITHUB_TOKEN 无 workflows 权限）"
+          fi
           git push origin "$MY_BRANCH"
 
-      # 规则 ②：有本地补丁且干净合并，只开 PR，绝不自动合
       - name: 开 PR（已存在则跳过）
-        if: steps.count.outputs.mode == 'pullrequest' && steps.merge.outputs.clean == 'true'
+        if: steps.count.outputs.mode == 'pullrequest' && steps.branch.outputs.clean == 'true'
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
@@ -121,7 +133,7 @@ jobs:
             echo "PR 已存在，跳过"
             exit 0
           fi
-          BODY=$(printf '自动生成的上游同步 PR。\n\n- 上游：`%s` 分支 `%s`\n- 本仓 `%s` 相对上游：ahead `%s` / behind `%s`\n- 判定：**规则 ②  fork 有本地补丁，只开 PR，不自动合**\n- 同一 workflow 已把合并结果部署为 Pages 预览，分支 `%s`\n' \
+          BODY=$(printf '自动生成的上游同步 PR。\n\n- 上游：`%s` 分支 `%s`\n- 本仓 `%s` 相对上游：ahead `%s` / behind `%s`\n- 判定：**规则 ② fork 有本地补丁，只开 PR，不自动合**\n- 同一 workflow 已把合并结果部署为 Pages 预览，分支 `%s`\n' \
             "${UP_REPO}" "${UP_BRANCH}" "${MY_BRANCH}" "${{ steps.count.outputs.ahead }}" "${{ steps.count.outputs.behind }}" "${{ steps.branch.outputs.name }}")
           gh pr create --base "${MY_BRANCH}" --head "${{ steps.branch.outputs.name }}" \
             --title "[upstream-sync] 合并上游 ${UP_REPO}（本地 ahead ${{ steps.count.outputs.ahead }}）" \
