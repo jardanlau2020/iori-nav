@@ -104,8 +104,9 @@ jobs:
               echo "本次预览部署的是**上游原样**；生产分支未改动。"; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          # 无 workflows 权限：保留本仓 .github/workflows，否则 push 必 403
+          # 无 workflows 权限：本仓 .github/workflows 保持原样（含删除上游新增的），否则 push 必 403
           if git diff --name-only "origin/${MY_BRANCH}" HEAD -- .github/workflows | grep -q .; then
+            git rm -r -q --ignore-unmatch .github/workflows
             git checkout "origin/${MY_BRANCH}" -- .github/workflows
             git commit --no-edit -m "ci: 保留本仓 .github/workflows（GITHUB_TOKEN 无 workflows 权限）"
             { echo ""; echo "上游对 \`.github/workflows\` 的改动已丢弃（权限所限）。"; } >> "$GITHUB_STEP_SUMMARY"
@@ -119,6 +120,7 @@ jobs:
           git checkout "$MY_BRANCH"
           git merge --no-edit "upstream/${UP_BRANCH}"
           if git diff --name-only "origin/${MY_BRANCH}" HEAD -- .github/workflows | grep -q .; then
+            git rm -r -q --ignore-unmatch .github/workflows
             git checkout "origin/${MY_BRANCH}" -- .github/workflows
             git commit --no-edit -m "ci: 保留本仓 .github/workflows（GITHUB_TOKEN 无 workflows 权限）"
           fi
